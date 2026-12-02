@@ -41,7 +41,6 @@ import { canUserAccessBudgetTab } from './utils/budgets';
 import { listOfflineExpenses } from './utils/offlineQueue';
 import {
   checkGeminiApiHealth,
-  getEffectiveGeminiApiKey,
   type GeminiApiHealthStatus,
 } from './utils/geminiVision';
 import { CredibanLogo } from './components/CredibanLogo';
@@ -148,8 +147,7 @@ export default function App() {
   const refreshGeminiHealth = useCallback(async () => {
     setCheckingGeminiHealth(true);
     try {
-      const { apiKey } = getEffectiveGeminiApiKey();
-      const status = await checkGeminiApiHealth(apiKey);
+      const status = await checkGeminiApiHealth();
       setGeminiHealth(status);
     } finally {
       setCheckingGeminiHealth(false);
@@ -179,6 +177,8 @@ export default function App() {
   const loadBackendData = useCallback(
     async (session: UserSession) => {
       setSyncing(true);
+      void refreshGeminiHealth();
+      void refreshOfflineCount();
       try {
         const bundle = await fetchInitialAppBundle(session.sede, session.cargo);
         // Security: Revoke remembered/active session if user was disabled by master script or Gerencia
@@ -201,8 +201,6 @@ export default function App() {
         setSyncSource(bundle.source);
       } finally {
         setSyncing(false);
-        void refreshGeminiHealth();
-        void refreshOfflineCount();
       }
     },
     [handleLogout, refreshGeminiHealth, refreshOfflineCount]
@@ -563,7 +561,7 @@ export default function App() {
                   ? `IA Conectada (${geminiHealth.model || 'Gemini'})`
                   : geminiHealth.status === 'error'
                   ? 'IA Error (Reintentar)'
-                  : 'IA Sin clave'}
+                  : 'OCR Offline Activo'}
               </span>
             </button>
 

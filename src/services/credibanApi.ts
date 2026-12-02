@@ -44,10 +44,6 @@ import {
   type MonthlySalesEntry,
 } from '../utils/analytics';
 import {
-  GeminiApiError,
-  extractApiKeyFromServerPayload,
-  getEffectiveGeminiApiKey,
-  saveServerGeminiApiKey,
   scanReceiptWithGemini,
 } from '../utils/geminiVision';
 
@@ -411,10 +407,6 @@ export async function fetchMasterUsersCatalog(): Promise<MasterCatalogResult> {
     clearTimeout(timeout);
     if (res.ok) {
       const data = await res.json();
-      const masterApiKey = extractApiKeyFromServerPayload(data);
-      if (masterApiKey) {
-        saveServerGeminiApiKey(masterApiKey);
-      }
       const rawUsers = Array.isArray(data)
         ? data
         : Array.isArray(data.usuarios)
@@ -854,33 +846,6 @@ function filterSedesByMasterCatalog(
   return filtered;
 }
 
-export async function fetchGeminiApiKeyFromServer(): Promise<string> {
-  const endpoints = [
-    `${DATA_API_URL}?action=obtenerApiKey`,
-    `${DATA_API_URL}?action=obtenerConfiguracionYDatos&sede=TODAS&cargo=GERENTE`,
-    `${USERS_API_URL}?action=obtenerApiKey`,
-  ];
-
-  for (const endpoint of endpoints) {
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 5000);
-      const res = await fetch(endpoint, { signal: controller.signal });
-      clearTimeout(timeout);
-      if (!res.ok) continue;
-      const text = await res.text();
-      const key = extractApiKeyFromServerPayload(text);
-      if (key) {
-        saveServerGeminiApiKey(key);
-        return key;
-      }
-    } catch {
-      // try next endpoint
-    }
-  }
-  return '';
-}
-
 export async function fetchInitialAppBundle(
   sede: string,
   cargo: string
@@ -901,15 +866,6 @@ export async function fetchInitialAppBundle(
 
     if (res.ok) {
       const json = (await res.json()) as Record<string, unknown>;
-      const serverApiKey = extractApiKeyFromServerPayload(json);
-      if (serverApiKey) {
-        saveServerGeminiApiKey(serverApiKey);
-      } else if ('apiKey' in json || 'geminiApiKey' in json) {
-        saveServerGeminiApiKey('');
-      } else {
-        // Fallback: query dedicated ?action=obtenerApiKey in background in case DATA_API_URL exposes it separately
-        void fetchGeminiApiKeyFromServer();
-      }
       const rawExpenses = Array.isArray(json.comprobantes)
         ? json.comprobantes
         : Array.isArray(json.gastos)
@@ -1694,31 +1650,9 @@ export async function scanInvoiceWithGeminiApi(params: {
     );
   }
 
-  // 2. Gemini Vision Escalation (Automatic when Offline < 95%, or Manual 'force-gemini')
-  let { apiKey } = getEffectiveGeminiApiKey();
-  if (!apiKey) {
-    notify?.(68, 'Consultando API Key de Gemini en el Servidor (Hoja API!A1)...');
-    apiKey = await fetchGeminiApiKeyFromServer();
-  }
-
-  if (!apiKey) {
-    const missingMsg =
-      'No se encontró la API Key en el Servidor (Hoja "API", celda A1). Verifica el script del Servidor o ingrésala en Configuración.';
-    if (offlineResult && offlineResult.total > 0) {
-      notify?.(100, 'Usando lectura offline (Gemini IA sin clave configurada).');
-      return {
-        result: offlineResult,
-        engine: 'ocr-local',
-        qrVerified: offlineResult.qrVerified,
-        geminiWarning: missingMsg,
-      };
-    }
-    throw new GeminiApiError(missingMsg);
-  }
-
+  // 2. Server-Side Gemini Vision Escalation (Automatic when Offline < 95%, or Manual 'force-gemini')
   try {
     const geminiRes = await scanReceiptWithGemini({
-      apiKey,
       imageBase64: params.imageBase64,
       mimeType: params.mimeType,
       criteria: params.criteria,
@@ -1743,8 +1677,12 @@ export async function scanInvoiceWithGeminiApi(params: {
     };
   } catch (err) {
     const exactMessage =
-      err instanceof Error ? err.message : 'Error al consultar la API de Gemini.';
-    if (effectiveMode === 'hybrid' && offlineResult && (offlineResult.total > 0 || offlineResult.ruc || offlineResult.numeroComprobante)) {
+      err instanceof Error ? err.message : 'Error al consultar el servidor de Gemini IA.';
+    if (
+      effectiveMode === 'hybrid' &&
+      offlineResult &&
+      (offlineResult.total > 0 || offlineResult.ruc || offlineResult.numeroComprobante)
+    ) {
       notify?.(100, 'Gemini IA no disponible: conservando borrador OCR offline.');
       return {
         result: offlineResult,

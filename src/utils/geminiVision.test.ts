@@ -2,15 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   auditGeminiExtraction,
-  buildGeminiRequestPayload,
-  extractApiKeyFromServerPayload,
+  GEMINI_CANDIDATE_MODELS,
   GEMINI_MODEL_ID,
   GEMINI_RESPONSE_SCHEMA,
-  getEffectiveGeminiApiKey,
-  hasGeminiApiKey,
   parseMontoEnLetrasPeru,
-  saveServerGeminiApiKey,
-  saveStoredGeminiApiKey,
+  SERVER_GEMINI_HEALTH_ENDPOINT,
+  SERVER_SCAN_ENDPOINT,
 } from './geminiVision';
 import { DEFAULT_CRITERIA } from '../data/seedData';
 
@@ -127,26 +124,7 @@ test('auditGeminiExtraction rejects CREDIBAN RUC and SUNAT Resolucion numbers', 
   assert.equal(audit.needsSecondPass, false);
 });
 
-test('buildGeminiRequestPayload configures temperature 0.0, topP 0.1, topK 1 and strict transcription-first ordering', () => {
-  const payload = buildGeminiRequestPayload({
-    imageBase64: 'ZmFrZQ==',
-    mimeType: 'image/jpeg',
-    criteria: DEFAULT_CRITERIA,
-    expectedTipo: 'FACTURA',
-  }) as {
-    generationConfig: {
-      temperature: number;
-      topP: number;
-      topK: number;
-      responseMimeType: string;
-      responseSchema: { propertyOrdering: string[] };
-    };
-  };
-
-  assert.equal(payload.generationConfig.temperature, 0.0);
-  assert.equal(payload.generationConfig.topP, 0.1);
-  assert.equal(payload.generationConfig.topK, 1);
-  assert.equal(payload.generationConfig.responseMimeType, 'application/json');
+test('GEMINI_RESPONSE_SCHEMA preserves transcription-first ordering across 18 fields', () => {
   assert.deepEqual(GEMINI_RESPONSE_SCHEMA.propertyOrdering.slice(0, 4), [
     'transcripcionCabecera',
     'transcripcionTotales',
@@ -156,74 +134,9 @@ test('buildGeminiRequestPayload configures temperature 0.0, topP 0.1, topK 1 and
   assert.equal(GEMINI_RESPONSE_SCHEMA.propertyOrdering.length, 18);
 });
 
-test('extractApiKeyFromServerPayload extracts key from sheet API!A1 JSON, array, or text formats', () => {
-  const sampleKey = 'TEST_SAMPLE_KEY_ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-  assert.equal(
-    extractApiKeyFromServerPayload(JSON.stringify({ status: 'ok', apiKey: sampleKey })),
-    sampleKey
-  );
-  assert.equal(
-    extractApiKeyFromServerPayload({ geminiApiKey: sampleKey }),
-    sampleKey
-  );
-  assert.equal(
-    extractApiKeyFromServerPayload({ A1: sampleKey }),
-    sampleKey
-  );
-  assert.equal(
-    extractApiKeyFromServerPayload([[sampleKey]]),
-    sampleKey
-  );
-  assert.equal(extractApiKeyFromServerPayload(sampleKey), sampleKey);
-  assert.equal(extractApiKeyFromServerPayload({ status: 'error', message: 'fail' }), '');
-  assert.equal(extractApiKeyFromServerPayload('too-short'), '');
-});
-
-test('getEffectiveGeminiApiKey resolves server-synced key cleanly and targets gemini-flash-latest', () => {
-  const store = new Map<string, string>();
-  const originalStorage = (globalThis as { localStorage?: Storage }).localStorage;
-  (globalThis as { localStorage?: unknown }).localStorage = {
-    getItem: (k: string) => store.get(k) ?? null,
-    setItem: (k: string, v: string) => {
-      store.set(k, v);
-    },
-    removeItem: (k: string) => {
-      store.delete(k);
-    },
-  };
-
-  try {
-    const serverKey = 'SERVER_SHEET_A1_SAMPLE_KEY_1234567890';
-    const overrideKey = 'CUSTOM_LOCAL_SAMPLE_KEY_0987654321';
-
-    assert.equal(hasGeminiApiKey(), false);
-    assert.equal(getEffectiveGeminiApiKey().source, 'none');
-
-    saveServerGeminiApiKey(serverKey);
-    const fromServer = getEffectiveGeminiApiKey();
-    assert.equal(hasGeminiApiKey(), true);
-    assert.equal(fromServer.source, 'server');
-    assert.equal(fromServer.apiKey, serverKey);
-
-    saveStoredGeminiApiKey(overrideKey);
-    const fromOverride = getEffectiveGeminiApiKey();
-    assert.equal(fromOverride.source, 'localStorage');
-    assert.equal(fromOverride.apiKey, overrideKey);
-
-    assert.equal(GEMINI_MODEL_ID, 'gemini-flash-lite-latest');
-  } finally {
-    if (originalStorage === undefined) {
-      delete (globalThis as { localStorage?: unknown }).localStorage;
-    } else {
-      (globalThis as { localStorage?: Storage }).localStorage = originalStorage;
-    }
-  }
-});
-
-test('GEMINI_CANDIDATE_MODELS maintains reliable fallback cascade order', async () => {
-  const mod = await import('./geminiVision');
-  assert.ok(Array.isArray(mod.GEMINI_CANDIDATE_MODELS));
-  assert.equal(mod.GEMINI_CANDIDATE_MODELS[0], 'gemini-flash-lite-latest');
-  assert.ok(mod.GEMINI_CANDIDATE_MODELS.includes('gemini-3-flash-preview'));
-  assert.ok(mod.GEMINI_CANDIDATE_MODELS.includes('gemini-flash-latest'));
+test('Server proxy endpoints and active Gemini models are configured', () => {
+  assert.equal(SERVER_SCAN_ENDPOINT, '/api/scan-invoice');
+  assert.equal(SERVER_GEMINI_HEALTH_ENDPOINT, '/api/gemini/health');
+  assert.equal(GEMINI_MODEL_ID, 'gemini-4-hydrogen');
+  assert.deepEqual([...GEMINI_CANDIDATE_MODELS], ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']);
 });

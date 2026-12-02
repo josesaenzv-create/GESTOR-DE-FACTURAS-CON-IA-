@@ -673,7 +673,7 @@ export const ScannerTab: React.FC<ScannerTabProps> = ({
                       ? `Híbrido: OCR 95%+ · IA (${geminiHealth.model || 'Gemini'})`
                       : geminiHealth.status === 'error'
                       ? 'OCR Offline activo · IA con error'
-                      : 'Modo OCR Offline (IA sin clave)'}
+                      : 'Modo OCR Offline activo'}
                   </span>
                 </button>
               )}

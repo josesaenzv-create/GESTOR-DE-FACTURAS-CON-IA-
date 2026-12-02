@@ -71,29 +71,61 @@ export function getCredibanEmblemPngDataUrl(color = '#59B447', px = 180): string
 }
 
 /**
- * Exports an 80mm thermal PDF containing the crisp rendered receipt image.
+ * Exports an 80mm thermal PDF containing the crisp rendered receipt image
+ * at full printable width without squishing.
  */
 export function downloadVoucherPdf(
   voucherImageDataUrl: string,
   filenameBase: string,
-  aspectRatio = 1.4
+  aspectRatio = 1.45
 ): void {
   if (!voucherImageDataUrl) return;
   const widthMm = 80;
-  const heightMm = Math.max(110, Math.round(widthMm * aspectRatio));
+  const marginMm = 1.5;
+  const printableW = widthMm - marginMm * 2;
+  const printableH = Math.max(95, Math.round(printableW * aspectRatio));
+  const heightMm = printableH + marginMm * 2;
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
     format: [widthMm, heightMm],
   });
 
-  doc.addImage(voucherImageDataUrl, 'JPEG', 2, 2, widthMm - 4, heightMm - 4);
+  doc.addImage(
+    voucherImageDataUrl,
+    voucherImageDataUrl.startsWith('data:image/png') ? 'PNG' : 'JPEG',
+    marginMm,
+    marginMm,
+    printableW,
+    printableH
+  );
   doc.save(`${filenameBase.replace(/[^\w.-]+/g, '_')}.pdf`);
 }
 
+export interface ThermalVoucherPrintData {
+  headerTitle: string;
+  ruc: string;
+  fechaTexto: string;
+  direccion: string;
+  ubicacion: string;
+  telefono: string;
+  codigoSbs: string;
+  serieNumero: string;
+  mes: string;
+  beneficiario: string;
+  legalText: string;
+  concepto: string;
+  showSignature: boolean;
+  dni: string;
+  totalLabel: string;
+  monto: number;
+  gestorCaja: string;
+  mensajePie: string;
+  correoContacto: string;
+}
+
 /**
- * Prints via a dedicated hidden iframe (no window.open / popup blocked),
- * falling back to downloading the thermal PDF if sandbox restricts print().
+ * Escapes text safely for HTML injection in the isolated print iframe.
  */
 function escapeHtml(raw: string): string {
   return String(raw || '')
@@ -104,11 +136,634 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, '&#39;');
 }
 
+export function buildThermalVoucherPrintDocument(
+  data: ThermalVoucherPrintData,
+  title: string
+): string {
+  const safeTitle = escapeHtml(title);
+  const logoSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 240" class="logo-svg" aria-hidden="true">
+    <g fill="#000000">
+      <rect x="90" y="8" width="24" height="13" rx="6.5" />
+      <rect x="71" y="31" width="61" height="13" rx="6.5" />
+      <rect x="50" y="55" width="74" height="13" rx="6.5" />
+      <rect x="31" y="79" width="75" height="13" rx="6.5" />
+      <rect x="24" y="103" width="63" height="13" rx="6.5" />
+      <rect x="37" y="128" width="24" height="13" rx="6.5" />
+      <path d="M143 55 C141 78 130 95 111 107 C96 117 81 122 72 134 C62 147 63 166 70 181 C76 195 87 208 97 216 C107 201 118 189 131 177 C144 166 157 156 164 141 C173 123 173 104 168 89 C164 74 156 62 143 55 Z" />
+    </g>
+  </svg>`;
+
+  return `<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <title>${safeTitle}</title>
+    <style>
+      @page {
+        size: 80mm auto;
+        margin: 0;
+      }
+      * {
+        box-sizing: border-box;
+        color: #000000 !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      html, body {
+        margin: 0 auto;
+        padding: 0;
+        background: #ffffff;
+        width: 72mm;
+        max-width: 100%;
+        font-family: Arial, Helvetica, sans-serif;
+      }
+      .ticket {
+        width: 72mm;
+        max-width: 100%;
+        margin: 0 auto;
+        padding: 2mm 1mm 5mm;
+        background: #ffffff;
+      }
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1.5mm;
+        padding-bottom: 2mm;
+        border-bottom: 4px double #000000;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 1.5mm;
+      }
+      .logo-svg {
+        width: 8.5mm;
+        height: 11mm;
+        flex-shrink: 0;
+      }
+      .brand-name {
+        font-family: Georgia, 'Times New Roman', serif;
+        font-size: 18pt;
+        font-weight: 800;
+        letter-spacing: 0.3px;
+        line-height: 1;
+      }
+      .doc-title {
+        font-size: 11pt;
+        font-weight: 800;
+        text-align: right;
+        line-height: 1.15;
+      }
+      .meta {
+        padding: 2.2mm 0 1.8mm;
+        text-align: center;
+      }
+      .row-between {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 2mm;
+      }
+      .ruc-date {
+        font-size: 11pt;
+        font-weight: 800;
+        font-family: 'Courier New', Courier, monospace;
+        margin-bottom: 1.4mm;
+      }
+      .addr-line {
+        font-size: 9.5pt;
+        font-weight: 700;
+        text-transform: uppercase;
+        line-height: 1.25;
+        margin-bottom: 1.2mm;
+      }
+      .addr-left { text-align: left; flex: 1; }
+      .addr-right { text-align: right; flex: 1; }
+      .telf {
+        font-size: 9.8pt;
+        font-weight: 800;
+        margin: 0.9mm 0;
+      }
+      .sbs {
+        font-size: 8.8pt;
+        font-weight: 700;
+        line-height: 1.25;
+        margin-top: 0.6mm;
+      }
+      .serie-bar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 2.2mm 0;
+        border-bottom: 1.8px dashed #000000;
+        font-size: 12.2pt;
+        font-weight: 800;
+      }
+      .beneficiario {
+        padding: 2.8mm 0;
+        text-align: center;
+        border-bottom: 4px double #000000;
+        font-size: 13.5pt;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.2px;
+        line-height: 1.2;
+      }
+      .body-box {
+        padding: 3.5mm 0 2.5mm;
+      }
+      .legal {
+        font-size: 9.8pt;
+        font-weight: 700;
+        line-height: 1.35;
+        margin: 0 0 3mm;
+        text-align: left;
+      }
+      .concepto {
+        font-size: 12.2pt;
+        font-weight: 800;
+        text-align: center;
+        text-transform: uppercase;
+        line-height: 1.3;
+        margin: 2mm 0 3mm;
+      }
+      .signature-block {
+        margin-top: 24mm;
+        margin-bottom: 3.5mm;
+      }
+      .sig-row {
+        display: flex;
+        align-items: flex-end;
+        gap: 2mm;
+        margin-bottom: 6mm;
+        font-size: 11.2pt;
+        font-weight: 800;
+      }
+      .sig-row:last-child {
+        margin-bottom: 0;
+      }
+      .sig-line {
+        flex: 1;
+        border-bottom: 1.8px solid #000000;
+        min-height: 3.5mm;
+      }
+      .dni-val {
+        font-family: 'Courier New', Courier, monospace;
+        font-size: 12pt;
+        font-weight: 800;
+        padding: 0 1mm;
+      }
+      .total-bar {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 2mm;
+        padding: 3mm 0;
+        border-top: 1.8px dashed #000000;
+        border-bottom: 4px double #000000;
+      }
+      .total-label {
+        font-size: 10pt;
+        font-weight: 800;
+        white-space: nowrap;
+      }
+      .total-amount {
+        font-family: 'Courier New', Courier, monospace;
+        font-size: 14.5pt;
+        font-weight: 900;
+        white-space: nowrap;
+      }
+      .footer {
+        padding-top: 2.8mm;
+        text-align: center;
+      }
+      .gestor {
+        font-size: 10pt;
+        font-weight: 800;
+        margin: 0 0 2.2mm;
+        text-transform: uppercase;
+      }
+      .footer-bottom {
+        border-top: 1.8px dashed #000000;
+        padding-top: 2.2mm;
+      }
+      .pie-msg {
+        font-size: 10pt;
+        font-weight: 800;
+        font-style: italic;
+        margin: 0 0 1.4mm;
+      }
+      .contact-note {
+        font-size: 9pt;
+        font-weight: 700;
+        margin: 0 0 0.8mm;
+      }
+      .contact-email {
+        font-size: 9.5pt;
+        font-weight: 800;
+        margin: 0;
+        text-decoration: underline;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="ticket">
+      <div class="header">
+        <div class="brand">
+          ${logoSvg}
+          <span class="brand-name">CREDIBAN</span>
+        </div>
+        <div class="doc-title">${escapeHtml(data.headerTitle)}</div>
+      </div>
+
+      <div class="meta">
+        <div class="row-between ruc-date">
+          <span>${escapeHtml(data.ruc)}</span>
+          <span>${escapeHtml(data.fechaTexto)}</span>
+        </div>
+        <div class="row-between addr-line">
+          <span class="addr-left">${escapeHtml(data.direccion.toUpperCase())}</span>
+          <span class="addr-right">${escapeHtml(data.ubicacion.toUpperCase())}</span>
+        </div>
+        ${data.telefono ? `<div class="telf">TELF: ${escapeHtml(data.telefono)}</div>` : ''}
+        <div class="sbs">${escapeHtml(data.codigoSbs.toUpperCase())}</div>
+      </div>
+
+      <div class="serie-bar">
+        <span>RECIBO ${escapeHtml(data.serieNumero)}</span>
+        <span>${escapeHtml(data.mes.toUpperCase())}</span>
+      </div>
+
+      <div class="beneficiario">${escapeHtml(data.beneficiario.toUpperCase())}</div>
+
+      <div class="body-box">
+        ${data.legalText ? `<p class="legal">${escapeHtml(data.legalText)}</p>` : ''}
+        ${data.concepto ? `<p class="concepto">${escapeHtml(data.concepto.toUpperCase())}</p>` : ''}
+        ${
+          data.showSignature
+            ? `<div class="signature-block">
+                <div class="sig-row">
+                  <span>FIRMA :</span>
+                  <div class="sig-line"></div>
+                </div>
+                <div class="sig-row">
+                  <span>DNI:</span>
+                  <span class="dni-val">${escapeHtml(data.dni || '____________')}</span>
+                  <div class="sig-line"></div>
+                </div>
+              </div>`
+            : `<div style="height: 10mm;"></div>`
+        }
+      </div>
+
+      <div class="total-bar">
+        <span class="total-label">${escapeHtml(data.totalLabel)}</span>
+        <span class="total-amount">S/ ${data.monto.toFixed(2)}</span>
+      </div>
+
+      <div class="footer">
+        <p class="gestor">GESTOR DE CAJA: ${escapeHtml(data.gestorCaja.toUpperCase())}</p>
+        <div class="footer-bottom">
+          <p class="pie-msg">${escapeHtml(data.mensajePie.toUpperCase())}</p>
+          <p class="contact-note">SI TIENE ALGUNA DUDA PONGASE EN CONTACTO CON :</p>
+          <p class="contact-email">${escapeHtml(data.correoContacto.toUpperCase())}</p>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>`;
+}
+
+/**
+ * Generates a pure-vector 80mm thermal PDF calibrated to the exact 72mm thermal printhead
+ * so Adobe/Chrome PDF printing stays sharp and full-sized with zero halftone dithering.
+ */
+export function downloadThermalVoucherVectorPdf(
+  data: ThermalVoucherPrintData,
+  filenameBase: string
+): void {
+  const pageWidthMm = 80;
+  const marginX = 4; // 72mm exact thermal printable width
+  const printableW = pageWidthMm - marginX * 2;
+  const centerX = pageWidthMm / 2;
+  const rightX = pageWidthMm - marginX;
+
+  const measureDoc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: [pageWidthMm, 200] });
+
+  measureDoc.setFont('helvetica', 'bold');
+  measureDoc.setFontSize(9);
+  const dirLines = measureDoc.splitTextToSize(data.direccion.toUpperCase(), printableW * 0.52) as string[];
+  const ubiLines = measureDoc.splitTextToSize(data.ubicacion.toUpperCase(), printableW * 0.45) as string[];
+  const addrRows = Math.max(1, dirLines.length, ubiLines.length);
+
+  measureDoc.setFontSize(8.2);
+  const sbsLines = measureDoc.splitTextToSize(data.codigoSbs.toUpperCase(), printableW) as string[];
+
+  measureDoc.setFontSize(12);
+  const benefLines = measureDoc.splitTextToSize(data.beneficiario.toUpperCase(), printableW) as string[];
+
+  measureDoc.setFontSize(9.2);
+  const legalLines = data.legalText
+    ? (measureDoc.splitTextToSize(data.legalText, printableW) as string[])
+    : [];
+
+  measureDoc.setFontSize(11);
+  const conceptoLines = data.concepto
+    ? (measureDoc.splitTextToSize(data.concepto.toUpperCase(), printableW) as string[])
+    : [];
+
+  measureDoc.setFontSize(9.5);
+  const gestorLines = measureDoc.splitTextToSize(
+    `GESTOR DE CAJA: ${data.gestorCaja.toUpperCase()}`,
+    printableW
+  ) as string[];
+
+  let totalH = 16; // top + header + double line
+  totalH += 6; // RUC + fecha
+  totalH += addrRows * 4 + 2;
+  if (data.telefono) totalH += 4.5;
+  totalH += sbsLines.length * 3.8 + 4;
+  totalH += 8; // serie + mes + dashed
+  totalH += benefLines.length * 5.2 + 5; // beneficiario + double line
+  totalH += legalLines.length * 4.2 + (legalLines.length ? 3 : 0);
+  totalH += conceptoLines.length * 5 + (conceptoLines.length ? 4 : 0);
+  totalH += data.showSignature ? 38 : 12; // 24mm signature clearance + FIRMA & DNI rows
+  totalH += 12; // total bar
+  totalH += gestorLines.length * 4.4 + 18; // gestor + footer
+
+  const pageHeightMm = Math.max(115, Math.ceil(totalH + 6));
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: [pageWidthMm, pageHeightMm],
+  });
+
+  doc.setTextColor(0, 0, 0);
+  doc.setDrawColor(0, 0, 0);
+
+  const drawDoubleRule = (yy: number) => {
+    doc.setLineDashPattern([], 0);
+    doc.setLineWidth(0.35);
+    doc.line(marginX, yy, rightX, yy);
+    doc.line(marginX, yy + 0.9, rightX, yy + 0.9);
+  };
+
+  const drawDashedRule = (yy: number) => {
+    doc.setLineWidth(0.3);
+    doc.setLineDashPattern([1.6, 1.2], 0);
+    doc.line(marginX, yy, rightX, yy);
+    doc.setLineDashPattern([], 0);
+  };
+
+  let y = 5;
+
+  // Emblem + brand + doc title
+  const logoPng = getCredibanEmblemPngDataUrl('#000000', 220);
+  if (logoPng) {
+    doc.addImage(logoPng, 'PNG', marginX - 0.5, y - 0.5, 9, 9);
+  }
+  doc.setFont('times', 'bold');
+  doc.setFontSize(16.5);
+  doc.text('CREDIBAN', marginX + 9.2, y + 6.3);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.8);
+  const titleLines = doc.splitTextToSize(data.headerTitle.toUpperCase(), 29) as string[];
+  const titleStartY = titleLines.length > 1 ? y + 3.4 : y + 6;
+  titleLines.forEach((line, idx) => {
+    doc.text(line, rightX, titleStartY + idx * 3.8, { align: 'right' });
+  });
+
+  y += 10.5;
+  drawDoubleRule(y);
+  y += 5.5;
+
+  // RUC + Date
+  doc.setFont('courier', 'bold');
+  doc.setFontSize(10.5);
+  doc.text(data.ruc, marginX, y);
+  doc.text(data.fechaTexto, rightX, y, { align: 'right' });
+  y += 4.5;
+
+  // Address + Location
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.8);
+  for (let i = 0; i < addrRows; i++) {
+    if (dirLines[i]) doc.text(dirLines[i], marginX, y);
+    if (ubiLines[i]) doc.text(ubiLines[i], rightX, y, { align: 'right' });
+    y += 3.9;
+  }
+
+  if (data.telefono) {
+    y += 0.6;
+    doc.setFontSize(9.2);
+    doc.text(`TELF: ${data.telefono}`, centerX, y, { align: 'center' });
+    y += 4.1;
+  }
+
+  doc.setFontSize(8.2);
+  for (const line of sbsLines) {
+    doc.text(line, centerX, y, { align: 'center' });
+    y += 3.6;
+  }
+
+  y += 2;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11.5);
+  doc.text(`RECIBO ${data.serieNumero}`, marginX, y);
+  doc.text(data.mes.toUpperCase(), rightX, y, { align: 'right' });
+  y += 2.6;
+  drawDashedRule(y);
+  y += 5.8;
+
+  // Beneficiario
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  for (const line of benefLines) {
+    doc.text(line, centerX, y, { align: 'center' });
+    y += 5;
+  }
+  y += 0.6;
+  drawDoubleRule(y);
+  y += 5.8;
+
+  // Legal + Concepto
+  if (legalLines.length > 0) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.2);
+    for (const line of legalLines) {
+      doc.text(line, marginX, y);
+      y += 4.1;
+    }
+    y += 2.4;
+  }
+
+  if (conceptoLines.length > 0) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    for (const line of conceptoLines) {
+      doc.text(line, centerX, y, { align: 'center' });
+      y += 4.8;
+    }
+    y += 2;
+  }
+
+  // Signature block with 24mm real pen/thumbprint space
+  if (data.showSignature) {
+    y += 23;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.text('FIRMA :', marginX, y);
+    doc.setLineWidth(0.35);
+    doc.line(marginX + 16, y + 0.5, rightX, y + 0.5);
+
+    y += 9;
+    doc.text('DNI:', marginX, y);
+    doc.setFont('courier', 'bold');
+    doc.setFontSize(11);
+    const dniText = data.dni || '____________';
+    doc.text(dniText, marginX + 10.5, y);
+    const dniWidth = doc.getTextWidth(dniText);
+    doc.line(marginX + 12 + dniWidth, y + 0.5, rightX, y + 0.5);
+    y += 4.5;
+  } else {
+    y += 9;
+  }
+
+  // Total bar
+  drawDashedRule(y);
+  y += 6.2;
+  doc.setFont('courier', 'bold');
+  doc.setFontSize(14);
+  const amountText = `S/ ${data.monto.toFixed(2)}`;
+  const amountW = doc.getTextWidth(amountText);
+  doc.text(amountText, rightX, y, { align: 'right' });
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.text(data.totalLabel, rightX - amountW - 2.5, y, { align: 'right' });
+
+  y += 3;
+  drawDoubleRule(y);
+  y += 5.5;
+
+  // Footer
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.4);
+  for (const line of gestorLines) {
+    doc.text(line, centerX, y, { align: 'center' });
+    y += 4.2;
+  }
+
+  y += 0.5;
+  drawDashedRule(y);
+  y += 4.8;
+
+  doc.setFont('helvetica', 'bolditalic');
+  doc.setFontSize(9.5);
+  doc.text(data.mensajePie.toUpperCase(), centerX, y, { align: 'center' });
+  y += 4.2;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.6);
+  const contactLines = doc.splitTextToSize(
+    'SI TIENE ALGUNA DUDA PONGASE EN CONTACTO CON :',
+    printableW
+  ) as string[];
+  for (const line of contactLines) {
+    doc.text(line, centerX, y, { align: 'center' });
+    y += 3.5;
+  }
+
+  doc.setFontSize(8.8);
+  doc.text(data.correoContacto.toUpperCase(), centerX, y, { align: 'center' });
+
+  doc.save(`${filenameBase.replace(/[^\w.-]+/g, '_')}.pdf`);
+}
+
+/**
+ * Prints a crisp vector HTML thermal receipt via a dedicated offscreen 80mm iframe
+ * (no window.open / popup blocked), falling back to pure-vector 80mm thermal PDF download.
+ */
+export function printThermalVoucherHtml(
+  data: ThermalVoucherPrintData,
+  fallbackImageDataUrl: string,
+  title: string,
+  filenameBase: string,
+  aspectRatio = 1.45
+): { mode: 'iframe-print' | 'pdf-fallback'; message: string } {
+  if (typeof document === 'undefined') {
+    return { mode: 'pdf-fallback', message: 'No hay entorno de impresión disponible.' };
+  }
+
+  try {
+    const existing = document.getElementById('crediban-print-iframe');
+    if (existing) existing.remove();
+
+    const iframe = document.createElement('iframe');
+    iframe.id = 'crediban-print-iframe';
+    iframe.title = title;
+    iframe.style.position = 'fixed';
+    iframe.style.left = '-10000px';
+    iframe.style.top = '0';
+    iframe.style.width = '80mm';
+    iframe.style.height = '220mm';
+    iframe.style.opacity = '0';
+    iframe.style.pointerEvents = 'none';
+    iframe.style.border = '0';
+
+    const html = buildThermalVoucherPrintDocument(data, title);
+
+    document.body.appendChild(iframe);
+    const doc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (!doc || !iframe.contentWindow) {
+      if (fallbackImageDataUrl) {
+        downloadThermalVoucherVectorPdf(data, filenameBase);
+      } else {
+        downloadVoucherPdf(fallbackImageDataUrl, filenameBase, aspectRatio);
+      }
+      return {
+        mode: 'pdf-fallback',
+        message: 'Se descargó el PDF térmico vectorial 80mm listo para imprimir.',
+      };
+    }
+
+    doc.open();
+    doc.write(html);
+    doc.close();
+
+    setTimeout(() => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } catch {
+        downloadThermalVoucherVectorPdf(data, filenameBase);
+      }
+      setTimeout(() => {
+        iframe.remove();
+      }, 4500);
+    }, 200);
+
+    return {
+      mode: 'iframe-print',
+      message:
+        'Impresión térmica HD enviada (formato vectorial 72/80mm a escala real). En el diálogo de impresión elige Escala 100% / Sin márgenes.',
+    };
+  } catch {
+    downloadThermalVoucherVectorPdf(data, filenameBase);
+    return {
+      mode: 'pdf-fallback',
+      message: 'Se generó y descargó el PDF térmico vectorial 80mm listo para impresión.',
+    };
+  }
+}
+
 export function printThermalVoucher(
   voucherImageDataUrl: string,
   title: string,
   filenameBase: string,
-  aspectRatio = 1.4
+  aspectRatio = 1.45
 ): { mode: 'iframe-print' | 'pdf-fallback'; message: string } {
   if (
     !voucherImageDataUrl ||
@@ -142,10 +797,10 @@ export function printThermalVoucher(
     <meta charset="utf-8" />
     <title>${safeTitle}</title>
     <style>
-      @page { size: 80mm auto; margin: 3mm; }
+      @page { size: 80mm auto; margin: 1.5mm; }
       * { box-sizing: border-box; }
-      html, body { margin: 0; padding: 0; background: #fff; text-align: center; }
-      img { width: 100%; max-width: 76mm; height: auto; display: block; margin: 0 auto; }
+      html, body { margin: 0; padding: 0; background: #fff; text-align: center; width: 77mm; }
+      img { width: 100%; max-width: 77mm; height: auto; display: block; margin: 0 auto; }
     </style>
   </head>
   <body>
@@ -176,12 +831,13 @@ export function printThermalVoucher(
       }
       setTimeout(() => {
         iframe.remove();
-      }, 4000);
-    }, 150);
+      }, 4500);
+    }, 180);
 
     return {
       mode: 'iframe-print',
-      message: 'Diálogo de impresión enviado. Si tu navegador está en modo embebido, también puedes usar "Descargar PDF".',
+      message:
+        'Diálogo de impresión enviado. Si tu navegador está en modo embebido, también puedes usar "Descargar PDF".',
     };
   } catch {
     downloadVoucherPdf(voucherImageDataUrl, filenameBase, aspectRatio);

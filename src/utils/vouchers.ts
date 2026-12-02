@@ -144,26 +144,65 @@ export const VOUCHER_TEMPLATES: Record<VoucherType, VoucherTemplateConfig> = {
   },
 };
 
+function normalizeSedeKey(sede?: string): string {
+  return String(sede || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/^SEDE\s+/i, '')
+    .trim()
+    .toUpperCase();
+}
+
 export function getNextVoucherCorrelative(
   expenses: ExpenseRecord[],
   serie: string,
   sede?: string
 ): string {
-  const cleanSerie = serie.trim().toUpperCase();
-  const cleanSede = (sede || '').trim().toUpperCase();
+  const cleanSerie = serie.trim().toUpperCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const cleanSede = normalizeSedeKey(sede);
+  const pattern = new RegExp(`^(?:RECIBO\\s+)?${cleanSerie}\\s*-\\s*(\\d+)$`);
   let maxNum = 0;
   for (const e of expenses) {
-    if (cleanSede && String(e.sede || '').trim().toUpperCase() !== cleanSede) {
+    if (cleanSede && normalizeSedeKey(e.sede) !== cleanSede) {
       continue;
     }
-    const numStr = String(e.numeroComprobante || '').toUpperCase();
-    const match = numStr.match(new RegExp(`^${cleanSerie}\\s*-\\s*(\\d+)$`));
+    const numStr = String(e.numeroComprobante || '').trim().toUpperCase();
+    const match = numStr.match(pattern);
     if (match) {
       const n = parseInt(match[1], 10);
       if (Number.isFinite(n) && n > maxNum) maxNum = n;
     }
   }
   return String(maxNum + 1).padStart(4, '0');
+}
+
+export function voucherRequiresSignature(
+  template: Pick<VoucherTemplateConfig, 'showSignatureByDefault'>,
+  dni?: string
+): boolean {
+  return Boolean(template.showSignatureByDefault || String(dni || '').trim().length > 0);
+}
+
+export function canRegisterVoucher(params: {
+  beneficiario: string;
+  monto: number;
+  requiresSignature: boolean;
+  hasSignedAttachment: boolean;
+}): { ok: boolean; reason?: string } {
+  if (!params.beneficiario.trim() || !Number.isFinite(params.monto) || params.monto <= 0) {
+    return {
+      ok: false,
+      reason: 'Ingresa el nombre del beneficiario y un monto mayor a S/ 0.00.',
+    };
+  }
+  if (params.requiresSignature && !params.hasSignedAttachment) {
+    return {
+      ok: false,
+      reason:
+        'Este recibo requiere firma obligatoria. Imprime el recibo, hazlo firmar y sube la foto o archivo firmado antes de registrarlo en el Servidor.',
+    };
+  }
+  return { ok: true };
 }
 
 export function filterMatchingCollaborators(

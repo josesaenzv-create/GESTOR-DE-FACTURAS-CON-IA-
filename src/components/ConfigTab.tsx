@@ -17,13 +17,9 @@ import {
   UserX,
   Code2,
   Copy,
-  KeyRound,
-  Eye,
-  EyeOff,
   PlugZap,
-  Trash2,
   Loader2,
-  RefreshCw,
+  Sparkles,
 } from 'lucide-react';
 import {
   OFFICIAL_CATEGORIES,
@@ -35,7 +31,6 @@ import {
 } from '../types/crediban';
 import {
   createSedeInBackend,
-  fetchGeminiApiKeyFromServer,
   getUserAccessOverrides,
   moveCriterionNatureInBackend,
   saveCriterionInBackend,
@@ -45,11 +40,7 @@ import {
 import { isDefaultAuthorizedRole, resolveUserSystemAccess } from '../utils/accounting';
 import { exportExpensesToCsv } from '../utils/searchAndPivot';
 import {
-  clearStoredGeminiApiKey,
-  getEffectiveGeminiApiKey,
-  getStoredGeminiApiKey,
-  saveStoredGeminiApiKey,
-  testGeminiApiKeyConnection,
+  testGeminiApiConnection,
   type GeminiApiHealthStatus,
 } from '../utils/geminiVision';
 
@@ -128,12 +119,8 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
   const [showScriptCode, setShowScriptCode] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
 
-  // Free Gemini API Key configuration state
-  const [geminiEffective, setGeminiEffective] = useState(() => getEffectiveGeminiApiKey());
-  const [geminiKeyInput, setGeminiKeyInput] = useState(() => getStoredGeminiApiKey());
-  const [showGeminiKey, setShowGeminiKey] = useState(false);
+  // Server Gemini AI health verification state
   const [testingGemini, setTestingGemini] = useState(false);
-  const [syncingGeminiServer, setSyncingGeminiServer] = useState(false);
   const [geminiStatusMsg, setGeminiStatusMsg] = useState<{
     type: 'ok' | 'err';
     text: string;
@@ -736,17 +723,17 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
         {renderColumn('Costo Variable', groupedByNature.variables, false)}
       </div>
 
-      {/* Gemini 3.8 Flash Free API Key Configuration */}
+      {/* Server-Side Gemini AI Connection Status */}
       <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-3.5 no-print">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <KeyRound className="w-4 h-4 text-[#1B4332]" />
+            <Sparkles className="w-4 h-4 text-[#1B4332]" />
             <div>
               <h3 className="text-sm font-bold text-slate-900">
-                Motor IA Gemini Flash (API Key Gratuita)
+                Motor IA Gemini Flash (Servidor)
               </h3>
               <p className="text-xs text-slate-500">
-                Lectura de comprobantes de máxima precisión 100% desde el navegador. La clave se lee automáticamente del Servidor (Hoja <code>API</code>, celda <code>A1</code>) al iniciar sesión; opcionalmente puedes guardar otra aquí en este navegador.
+                Todas las lecturas inteligentes de comprobantes se ejecutan de forma centralizada en el servidor para todos los usuarios.
               </p>
             </div>
           </div>
@@ -765,81 +752,18 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
                   ? `Conectada · ${geminiHealth.model || 'Gemini Flash'}`
                   : geminiHealth.status === 'error'
                   ? 'Error de conexión IA'
-                  : 'Sin clave activa'}
+                  : 'En espera'}
               </span>
             )}
-            <span
-              className={`px-2.5 py-1 text-[11px] font-semibold rounded border ${
-                geminiEffective.apiKey
-                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                  : 'bg-amber-50 text-amber-800 border-amber-200'
-              }`}
-            >
-              {geminiEffective.source === 'localStorage'
-                ? 'Fuente: Clave personalizada local'
-                : geminiEffective.source === 'env'
-                ? 'Fuente: VITE_GEMINI_API_KEY'
-                : geminiEffective.source === 'server'
-                ? 'Fuente: Servidor (Hoja API!A1)'
-                : 'Pendiente en Servidor (API!A1)'}
-            </span>
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-2.5">
-          <div className="relative w-full">
-            <input
-              type={showGeminiKey ? 'text' : 'password'}
-              aria-label="Gemini API Key Gratuita"
-              value={geminiKeyInput}
-              onChange={(e) => setGeminiKeyInput(e.target.value)}
-              placeholder="Opcional: pega otra clave si deseas sobrescribir Hoja API!A1"
-              className="w-full pr-9 pl-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1B4332]/25"
-            />
-            <button
-              type="button"
-              aria-label={showGeminiKey ? 'Ocultar Gemini Key' : 'Mostrar Gemini Key'}
-              onClick={() => setShowGeminiKey((v) => !v)}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
-            >
-              {showGeminiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-            </button>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                saveStoredGeminiApiKey(geminiKeyInput);
-                const next = getEffectiveGeminiApiKey();
-                setGeminiEffective(next);
-                onGeminiHealthUpdated?.();
-                setGeminiStatusMsg(
-                  next.apiKey
-                    ? {
-                        type: 'ok',
-                        text: 'Gemini API Key guardada correctamente en este navegador.',
-                      }
-                    : { type: 'err', text: 'API Key eliminada.' }
-                );
-              }}
-              className="px-3.5 py-2 bg-[#1B4332] hover:bg-[#0f291e] text-white text-xs font-semibold rounded-lg cursor-pointer"
-            >
-              Guardar API Key
-            </button>
             <button
               type="button"
               disabled={testingGemini}
               onClick={async () => {
-                const target = geminiKeyInput.trim() || geminiEffective.apiKey;
                 setTestingGemini(true);
                 setGeminiStatusMsg(null);
-                const res = await testGeminiApiKeyConnection(target);
+                const res = await testGeminiApiConnection();
                 setTestingGemini(false);
                 setGeminiStatusMsg({ type: res.ok ? 'ok' : 'err', text: res.message });
-                if (res.ok && geminiKeyInput.trim()) {
-                  saveStoredGeminiApiKey(geminiKeyInput.trim());
-                  setGeminiEffective(getEffectiveGeminiApiKey());
-                }
                 onGeminiHealthUpdated?.();
               }}
               className="px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
@@ -851,83 +775,8 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({
               )}
               <span>{testingGemini ? 'Probando...' : 'Probar conexión'}</span>
             </button>
-            <button
-              type="button"
-              disabled={syncingGeminiServer}
-              onClick={async () => {
-                setSyncingGeminiServer(true);
-                setGeminiStatusMsg(null);
-                const fetched = await fetchGeminiApiKeyFromServer();
-                setSyncingGeminiServer(false);
-                setGeminiEffective(getEffectiveGeminiApiKey());
-                onGeminiHealthUpdated?.();
-                setGeminiStatusMsg(
-                  fetched
-                    ? {
-                        type: 'ok',
-                        text: 'API Key sincronizada correctamente desde el Servidor (Hoja "API", celda A1).',
-                      }
-                    : {
-                        type: 'err',
-                        text: 'El Servidor aún no devuelve una clave en la Hoja "API" celda A1. Verifica el script del Servidor.',
-                      }
-                );
-              }}
-              className="px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 text-[#1B4332] ${syncingGeminiServer ? 'animate-spin' : ''}`}
-              />
-              <span>{syncingGeminiServer ? 'Leyendo...' : 'Leer de Servidor'}</span>
-            </button>
-            {geminiEffective.source === 'localStorage' && (
-              <button
-                type="button"
-                onClick={() => {
-                  clearStoredGeminiApiKey();
-                  setGeminiKeyInput('');
-                  setGeminiEffective(getEffectiveGeminiApiKey());
-                  onGeminiHealthUpdated?.();
-                  setGeminiStatusMsg({
-                    type: 'ok',
-                    text: 'Clave local eliminada. Ahora se usará la clave de la Hoja API!A1 del Servidor.',
-                  });
-                }}
-                aria-label="Borrar Gemini API Key"
-                className="px-2.5 py-2 text-xs text-red-700 hover:bg-red-50 border border-red-200 rounded-lg flex items-center gap-1 cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Usar Hoja API!A1</span>
-              </button>
-            )}
           </div>
         </div>
-
-        {geminiHealth?.isProxyRestricted && (
-          <div
-            role="alert"
-            className="p-3 rounded-lg border bg-amber-50 border-amber-300 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2"
-          >
-            <span>
-              <strong>Clave bloqueada en navegador (PROXY_GENERATION_DISABLED):</strong>{' '}
-              Si guardaste una clave antigua en este navegador, bórrala para volver a la clave del Servidor (Hoja <code>API!A1</code>) o pega una clave <code>AIzaSy...</code> de Google AI Studio.
-            </span>
-            {geminiEffective.source === 'localStorage' && (
-              <button
-                type="button"
-                onClick={() => {
-                  clearStoredGeminiApiKey();
-                  setGeminiKeyInput('');
-                  setGeminiEffective(getEffectiveGeminiApiKey());
-                  onGeminiHealthUpdated?.();
-                }}
-                className="px-2.5 py-1 bg-amber-200 hover:bg-amber-300 text-amber-950 font-semibold rounded cursor-pointer shrink-0"
-              >
-                Usar clave del Servidor (API!A1)
-              </button>
-            )}
-          </div>
-        )}
 
         {geminiStatusMsg && (
           <div
@@ -1502,23 +1351,10 @@ function saveBase64PhotoToDrive_(base64Str, fileName, sede, anio, mes) {
   };
 }
 
-function readApiKeyFromSheet_(ss) {
-  var apiSheet = ss.getSheetByName('API') || ss.getSheetByName('api');
-  if (!apiSheet) return '';
-  return String(apiSheet.getRange('A1').getValue() || '').trim();
-}
-
 function doGet(e) {
   try {
     var action = (e && e.parameter && e.parameter.action) || 'obtenerConfiguracionYDatos';
     var ss = SpreadsheetApp.getActiveSpreadsheet();
-
-    if (action === 'obtenerApiKey') {
-      return jsonOut_({
-        status: 'ok',
-        apiKey: readApiKeyFromSheet_(ss)
-      });
-    }
 
     if (action === 'obtenerConfiguracionYDatos') {
       var mainSheet = getMainExpensesSheet_(ss);
@@ -1539,7 +1375,6 @@ function doGet(e) {
 
       return jsonOut_({
         status: 'ok',
-        apiKey: readApiKeyFromSheet_(ss),
         comprobantes: comprobantes,
         criteriosGastos: criteriosGastos,
         sedes: sedes,
